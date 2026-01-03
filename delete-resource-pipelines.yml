@@ -1,0 +1,85 @@
+# Starter pipeline
+# Start with a minimal pipeline that you can customize to build and deploy your code.
+# Add steps that build, run tests, deploy, and more:
+# https://aka.ms/yaml
+
+trigger:
+- none
+
+pool:
+  vmImage: ubuntu-latest
+  name: default
+
+resources:
+ repositories:
+   - repository: Multi-Environment
+     type: git
+     ref: main
+     name: Multi-Environment/Multi-Environment
+
+stages:
+ - stage: Test_Env
+   jobs:
+   - job: Delete_Test_env
+     displayName: Delete Test Env
+     steps:
+     - task: AzureCLI@2
+       displayName: test env destroy
+       inputs:
+        azureSubscription: 'Packer-project2'
+        scriptType: 'bash'
+        scriptLocation: 'inlineScript'
+        inlineScript: |
+         terraform init -backend-config="storage_account_name=hamdastorage" -backend-config="container_name=tfstate" -backend-config="key=terraform.tfstate"
+         terraform plan -var-file=test.tfvars -lock=false -out=tfplan -destroy
+         terraform apply -auto-approve -lock=false tfplan
+
+ - stage: Dev_Env
+   jobs:
+    - job: Dev_Approval
+      pool: server
+      steps:
+       - task: ManualValidation@1
+         inputs:
+          notifyUsers: 'user@outlook.com'
+          approvers: 'user@outlook.com'
+          instructions: 'Check & then approve'
+
+    - job: Delete_Dev_env
+      dependsOn: Dev_Approval
+      displayName: Delete Dev Env
+      steps:
+        - task: AzureCLI@2
+          inputs:
+            azureSubscription: 'Packer-project2'
+            scriptType: 'bash'
+            scriptLocation: 'inlineScript'
+            inlineScript: |
+              terraform init -backend-config="storage_account_name=hamdastorage" -backend-config="container_name=devtfstate" -backend-config="key=terraform.tfstate"
+              terraform plan -var-file=dev.tfvars -lock=false -out=dev.tfplan -destroy
+              terraform apply -auto-approve -lock=false dev.tfplan
+
+ - stage: Prod_Env
+   jobs:
+     - job: Prod_Approval
+       pool: server
+       steps:
+       - task: ManualValidation@1
+         inputs:
+          notifyUsers: 'user@outlook.com'
+          approvers: 'user@outlooK.com'
+          instructions: 'Check & then approve'
+
+     - job: Delete_Prod
+       dependsOn: Prod_Approval
+       displayName: Delete_Prod
+       steps:
+        - task: AzureCLI@2
+          inputs:
+           azureSubscription: 'Packer-project2'
+           scriptType: 'bash'
+           scriptLocation: 'inlineScript'
+           inlineScript: |
+            terraform init -backend-config="storage_account_name=hamdastorage" -backend-config="container_name=prodtfstate" -backend-config="key=terraform.tfstate"
+            terraform plan -var-file=prod.tfvars -lock=false -out=prod.tfplan -destroy
+            terraform apply -auto-approve -lock=false prod.tfplan

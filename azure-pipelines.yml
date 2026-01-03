@@ -1,0 +1,149 @@
+
+trigger:
+ - none
+
+resources:
+ repositories:
+   - repository: Multi-Environment
+     type: git
+     ref: main
+     name: Multi-Environment/Multi-Environment
+
+pool:
+  vmImage: ubuntu-latest
+  name: default
+
+
+stages:
+  - stage: TESTStage
+    displayName: Testing Stage
+    jobs:
+      - job: TEST_ENV
+        steps:
+
+        - task: AzureCLI@2
+          displayName: Terraform init and plan
+          inputs:
+            azureSubscription: 'Packer-project2'
+            scriptType: 'bash'
+            scriptLocation: 'inlineScript'
+            inlineScript: |
+              terraform init -backend-config="storage_account_name=hamdastorage" -backend-config="container_name=tfstate" -backend-config="key=terraform.tfstate"
+              terraform plan -var-file=test.tfvars -lock=false -out=tfplan
+
+        - task: AzureCLI@2
+          displayName: Terraform Apply
+          inputs:
+            azureSubscription: 'Packer-project2'
+            scriptType: 'bash'
+            scriptLocation: 'inlineScript'
+            inlineScript: |
+              terraform init -backend-config="storage_account_name=hamdastorage" -backend-config="container_name=tfstate" -backend-config="key=terraform.tfstate"
+              terraform apply -auto-approve -lock=false tfplan
+        
+        - task: DownloadBuildArtifacts@1
+          displayName: test plan artifact
+          inputs:
+            buildType: 'current'
+            downloadType: 'specific'
+            itemPattern: '**tfplan'
+            downloadPath: '$(System.ArtifactsDirectory)'
+        
+        - task: DownloadPipelineArtifact@2
+          inputs:
+            buildType: 'specific'
+            project: 'b0cbe9c0-a62c-4460-ad2c-1e74ddae55ea'
+            definition: '3'
+            buildVersionToDownload: 'latest'
+            targetPath: '$(Pipeline.Workspace)'
+
+  - stage: DEVStage
+    displayName: Development Stage 
+    dependsOn: TESTStage
+    jobs:
+     
+     - job: DEV_ENV
+       steps:
+        - task: AzureCLI@2
+          displayName: Terraform init and plan
+          inputs:
+            azureSubscription: 'Packer-project2'
+            scriptType: 'bash'
+            scriptLocation: 'inlineScript'
+            inlineScript: |
+              terraform init -backend-config="storage_account_name=hamdastorage" -backend-config="container_name=devtfstate" -backend-config="key=terraform.tfstate"
+              terraform plan -var-file=dev.tfvars -lock=false -out=dev.tfplan
+
+        - task: AzureCLI@2
+          displayName: Terraform Apply
+          inputs:
+            azureSubscription: 'Packer-project2'
+            scriptType: 'bash'
+            scriptLocation: 'inlineScript'
+            inlineScript: |
+              terraform init -backend-config="storage_account_name=hamdastorage" -backend-config="container_name=devtfstate" -backend-config="key=terraform.tfstate"
+              terraform apply -auto-approve -lock=false dev.tfplan
+
+        - task: DownloadBuildArtifacts@1
+          displayName: dev plan artifact
+          inputs:
+            buildType: 'current'
+            downloadType: 'specific'
+            itemPattern: '**dev.tfplan'
+            downloadPath: '$(System.ArtifactsDirectory)'
+
+        - task: DownloadPipelineArtifact@2
+          inputs:
+            buildType: 'current'
+            targetPath: '$(Pipeline.Workspace)'
+
+  - stage: ProdStage
+    displayName: Prodution stage 
+    dependsOn: DEVStage
+    jobs:
+
+     - job: approval
+       pool: server
+       steps:
+          - task: ManualValidation@1
+            timeoutInMinutes: 90
+            inputs:
+              notifyUsers: 'user@outlook.com'
+              approvers: 'user@outlook.com'
+
+     - job: PROD_ENV
+       dependsOn: approval
+       steps:
+        - task: AzureCLI@2
+          displayName: Terraform init and plan
+          inputs:
+            azureSubscription: 'Packer-project2'
+            scriptType: 'bash'
+            scriptLocation: 'inlineScript'
+            inlineScript: |
+              terraform init -backend-config="storage_account_name=hamdastorage" -backend-config="container_name=prodtfstate" -backend-config="key=terraform.tfstate"
+              terraform plan -var-file=prod.tfvars -lock=false -out=prod.tfplan 
+
+        - task: AzureCLI@2
+          displayName: Terraform Apply
+          inputs:
+            azureSubscription: 'Packer-project2'
+            scriptType: 'bash'
+            scriptLocation: 'inlineScript'
+            inlineScript: |
+              terraform init -backend-config="storage_account_name=hamdastorage" -backend-config="container_name=prodtfstate" -backend-config="key=terraform.tfstate"
+              terraform apply -auto-approve -lock=false prod.tfplan
+
+        - task: DownloadBuildArtifacts@1
+          displayName: prod plan artifact
+          inputs:
+            buildType: 'current'
+            downloadType: 'specific'
+            itemPattern: '**prod.tfplan'
+            downloadPath: '$(System.ArtifactsDirectory)'
+
+        - task: PublishBuildArtifacts@1
+          inputs:
+            PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+            ArtifactName: 'drop'
+            publishLocation: 'Container'
